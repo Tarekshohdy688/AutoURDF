@@ -389,7 +389,7 @@ class CoordMap:
             print("The graph is connected and Acyclic")
         else:
             print("The graph is not connected or Acyclic")
-            if hasattr(self, "support"):
+            if hasattr(self, "support") or args.kinematics_only:
                 raise ValueError("Unsupported link topology")
 
         # find the root link, the min xyz movement
@@ -730,15 +730,34 @@ def main(vis_params):
 
     edges_base = list(g0.edges)
     edges = list(g1.edges)
-    cm_list[0].visualize_cluster(edges_base, coord_idx=0, vis_params=vis_params)
-    cm_list[0].visualize_cluster(edges, coord_idx=0, vis_params=vis_params)
-    cm_list[0].animate_cluster(cluster_idx, edges)
+    if not args.kinematics_only:
+        cm_list[0].visualize_cluster(edges_base, coord_idx=0, vis_params=vis_params)
+        cm_list[0].visualize_cluster(edges, coord_idx=0, vis_params=vis_params)
+        cm_list[0].animate_cluster(cluster_idx, edges)
 
     links = cm_list[0].kinematics_tree(g0, g1)
 
     """TODO: save tree here"""
 
     joint_data = estimate_joint_axes_from_tree(links, cm_list, START_STEPS, END_STEPS-START_STEPS, 4)
+
+    if args.kinematics_only:
+        cm = cm_list[0]
+        points, labels = [], []
+        for link in links:
+            for k in sorted(link['cluster_idx']):
+                local = cm.clusters[0][str(k)]
+                T = cm.matrices[0, k]
+                points.append(local @ T[:3, :3].T + T[:3, 3])
+                labels.extend([int(link['id'])] * len(local))
+        np.savez("links.npz", points=np.concatenate(points), membership=labels)
+        edges = [dict(parent=int(j['parent_link']), child=int(j['child_link']),
+                      axis=np.asarray(j['global_axis']).reshape(3).tolist(),
+                      point=np.asarray(j['global_pos']).reshape(3).tolist())
+                 for j in joint_data]
+        with open("axes.json", "w") as f:
+            json.dump(edges, f, allow_nan=False)
+        return
 
     # link to mesh
     path_list = [path.split('/')[-2] for path in sub_part_path]
@@ -770,6 +789,8 @@ if __name__ == "__main__":
     parser.add_argument('--diff', action='store_true')
     parser.add_argument('--legacy', action='store_true')
     parser.add_argument('--support_aware', action='store_true')
+    parser.add_argument('--kinematics_only', action='store_true',
+                        help='Write links.npz and axes.json before meshing')
     args = parser.parse_args()
     if args.support_aware and (args.diff or args.legacy or args.start_steps or args.end_video != 1):
         parser.error("Support-aware mode requires default pose profiles, one sequence from frame zero")

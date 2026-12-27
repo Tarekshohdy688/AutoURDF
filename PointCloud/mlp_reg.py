@@ -252,7 +252,7 @@ def match(data_dir, idx):
     if len(save_dir_list) == 0:
         # first cluster, k-means cluster, kmeans++
         seg0 = Segments(RAW_PATH_LIST[0])
-        seg0.k_means_cluster(0, NUM_SEG, NORMAL) # first step clustering
+        seg0.k_means_cluster(0, NUM_SEG, NORMAL, show=not args.headless)
         step_matrices = np.array(seg0.init_matrix_list) # np array, (N, 4, 4), the first step matrices
         step_cluster_np = seg0.init_segment_list
     else:
@@ -445,7 +445,14 @@ if __name__ == "__main__":
     parser.add_argument('--hold_hidden', action='store_true')
     parser.add_argument('--tau', type=float, default=0.015)
     parser.add_argument('--min_support', type=float, default=0.2)
+    parser.add_argument('--seed', type=int)
+    parser.add_argument('--headless', action='store_true')
     args = parser.parse_args()
+    if args.seed is not None:
+        import random
+        random.seed(args.seed)
+        np.random.seed(args.seed)
+        torch.manual_seed(args.seed)
     if args.hold_hidden and not args.visibility:
         parser.error("--hold_hidden requires --visibility")
     if args.visibility and (args.mlp_icp or args.tau < 0 or not 0 < args.min_support <= 1):

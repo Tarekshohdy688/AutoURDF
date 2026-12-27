@@ -22,6 +22,7 @@ flowchart TD
 
 | Guide | Use it to |
 |---|---|
+| [Controlled single-camera experiment](docs/single_camera_experiment.md) | Compare the original and proposed methods on identical simulated observations and score their recovered axes. |
 | [Original pipeline](docs/pipeline.md) | Trace the algorithm, equations and files from simulation to URDF. |
 | [Existing robots](docs/existing_robots.md) | Set up the environment, reproduce WX200 and check each stage. |
 | [New robot](docs/new_robot.md) | Configure your own simulated arm or import recorded PLY files. |

@@ -44,7 +44,7 @@ class Segments:
             self.pc_list.append(pc)
 
 
-    def k_means_cluster(self, pc_id=0, num=30, normal= False, colors=None):
+    def k_means_cluster(self, pc_id=0, num=30, normal= False, colors=None, show=True):
         pc = self.pc_list[pc_id]
         if normal:
             pc.estimate_normals(search_param=o3d.geometry.KDTreeSearchParamHybrid(radius=0.1, max_nn=30))
@@ -103,7 +103,8 @@ class Segments:
             coords.append(coord)
 
 
-        o3d.visualization.draw_geometries(coords + new_pcd)
+        if show:
+            o3d.visualization.draw_geometries(coords + new_pcd)
         return new_pcd
 
     def visualize(self, pcs):

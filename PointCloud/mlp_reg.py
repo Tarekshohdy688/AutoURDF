@@ -14,7 +14,10 @@ from pytorch3d.transforms import quaternion_to_matrix, matrix_to_quaternion, mat
 from pytorch3d.loss import chamfer_distance
 
 
-def train(m, y, model, clusters, stop=200, learning_rate=0.0002, scheduler_patience=5, scheduler_factor=0.7):
+from visibility import visible
+
+
+def train(m, y, model, clusters, stop=200, learning_rate=0.0002, scheduler_patience=5, scheduler_factor=0.7, camera=None):
     """
     mlp loop
     Args:
@@ -93,6 +96,12 @@ def train(m, y, model, clusters, stop=200, learning_rate=0.0002, scheduler_patie
         pred_pcd_list = calculate_pc(clusters, m2)  # list of (M, 3) tensors
         pred = torch.cat(pred_pcd_list, dim=0).unsqueeze(0)  # (1, M, 3)
         
+        if camera is not None:
+            # Freeze the discrete visibility decision for this optimizer step.
+            keep = visible(pred[0].detach().cpu().numpy(), *camera)
+            if not keep.any():
+                raise ValueError("Empty visibility mask. Check depth scale and calibration.")
+            pred = pred[:, torch.as_tensor(keep, device=pred.device), :]
         loss, _ = chamfer_distance(pred, y.unsqueeze(0), norm=1)
         
         if plot_loss:
@@ -255,6 +264,8 @@ def match(data_dir, idx):
     ## create save directory
     sub_dir = data_dir.split('/')[-2]
     save_dir = f'data/part/{ROBOT}_{NUM_SEG}_seg/{STEP_SZIE}_deg_{NUM_CAMERAS}_cams/{sub_dir}/'
+    if args.visibility and os.path.exists(save_dir + 'matrix/0000.npy'):
+        raise FileExistsError("Use a fresh robot key for each condition")
     os.makedirs(save_dir + 'cluster', exist_ok=True)
     os.makedirs(save_dir + 'matrix', exist_ok=True)
 
@@ -269,7 +280,9 @@ def match(data_dir, idx):
     step_cluster_tensor_init = [torch.tensor(step_cluster_np[i], dtype=torch.float32).to(DEVICE) for i in range(NUM_SEG)] # list of tensors, the clusters in COM coordinates
 
     start_idx = 0
-    seg = Segments(data_dir) 
+    seg = Segments(data_dir)
+    support_log = [np.ones(NUM_SEG)]
+ 
     v_flag = False
     best_losses = []
 
@@ -292,6 +305,11 @@ def match(data_dir, idx):
 
     for i in tqdm(range(start_idx, seg.data_size - 1, 1)):
         # print(f'Step {i+1}')
+        camera = None
+        if args.visibility:
+            with np.load(data_dir + f'{i+1:04}/camera.npz') as f:
+                camera = (f['depth'], f['K'], args.tau)
+            previous = step_matrices_tensor.detach().cpu().numpy().copy()
         target_pcd_np = np.array(seg.pc_list[i+1].points)
         target_pcd = torch.tensor(target_pcd_np, dtype=torch.float32).to(DEVICE)
 
@@ -339,7 +357,7 @@ def match(data_dir, idx):
                 m=step_matrices_tensor,
                 y=target_pcd,
                 model=model,
-                clusters=step_cluster_tensor # updated every loop step
+                clusters=step_cluster_tensor, camera=camera, # updated every loop step
             )
             step_matrices_tensor = step_m.detach().clone().to(DEVICE) # update model input matrices
             
@@ -350,7 +368,7 @@ def match(data_dir, idx):
                 m=step_matrices_tensor,
                 y=target_pcd,
                 model=model_rf,
-                clusters=step_cluster_tensor_init, # initilized cluster in step 1
+                clusters=step_cluster_tensor_init, camera=camera, # initilized cluster in step 1
                 learning_rate=0.0001
             )
             step_matrices_tensor = step_m.detach().clone().to(DEVICE) # update model input matrices # update model input matrices
@@ -369,7 +387,29 @@ def match(data_dir, idx):
                     v_flag = False
 
             step_m_np = step_m.detach().cpu().numpy() # (N, 4, 4) np array for resampling
-            new_seg_np = resample_cluster(seg, i+1, NUM_SEG, step_m_np, NORMAL, v_flag) # list of np arrays, the segments in COM coordinates
+            if camera is None:
+                new_seg_np = resample_cluster(seg, i+1, NUM_SEG, step_m_np, NORMAL, v_flag)
+            else:
+                clouds = [x.detach().cpu().numpy() for x in calculate_pc(step_cluster_tensor_init, step_m)]
+                keep = visible(np.concatenate(clouds), *camera)
+                parts = np.split(keep, np.cumsum([len(x) for x in clouds])[:-1])
+                fractions = np.array([part.mean() for part in parts])
+                support_log.append(fractions)
+                active = np.flatnonzero(fractions >= args.min_support)
+                if not len(active):
+                    raise ValueError("All clusters lost support")
+                if args.hold_hidden:
+                    weak = fractions < args.min_support
+                    step_m_np[weak] = previous[weak]
+                    step_matrices_tensor = torch.as_tensor(step_m_np, device=DEVICE)
+                    new_seg_np = [x.detach().cpu().numpy() for x in step_cluster_tensor]
+                    samples = resample_cluster(seg, i+1, len(active), step_m_np[active], NORMAL, v_flag)
+                    for j, points in zip(active, samples):
+                        new_seg_np[j] = points
+                else:
+                    new_seg_np = resample_cluster(seg, i+1, NUM_SEG, step_m_np, NORMAL, v_flag)
+                np.savez(save_dir + 'support.npz', fractions=support_log,
+                         threshold=args.min_support, held=args.hold_hidden)
             
             step_cluster_tensor = [torch.tensor(new_seg_np[j], dtype=torch.float32).to(DEVICE) for j in range(NUM_SEG)] # update model input clusters
 
@@ -401,7 +441,15 @@ if __name__ == "__main__":
     parser.add_argument('--step_size', type=int, default=4) # motor step size
     parser.add_argument('--num_video', type=int, default=5)
     parser.add_argument('--r', type=str, default='q', choices=['q', 'rpy', 'dq', '6d']) # rotation representation
+    parser.add_argument('--visibility', action='store_true')
+    parser.add_argument('--hold_hidden', action='store_true')
+    parser.add_argument('--tau', type=float, default=0.015)
+    parser.add_argument('--min_support', type=float, default=0.2)
     args = parser.parse_args()
+    if args.hold_hidden and not args.visibility:
+        parser.error("--hold_hidden requires --visibility")
+    if args.visibility and (args.mlp_icp or args.tau < 0 or not 0 < args.min_support <= 1):
+        parser.error("Use default MLP, tau >= 0 and 0 < min_support <= 1")
 
     # get json parameters by robot name
     with open('parameters.json') as f:

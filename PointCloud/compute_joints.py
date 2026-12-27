@@ -246,6 +246,24 @@ def estimate_joint_axes_from_tree(links, cm_list, start_step=0, num_steps=500, i
                         poses_parent.append((pos_parent, ori_parent))
                         poses_child.append((pos_child, ori_child))
                     
+                    if hasattr(cm, 'support'):
+                        ids = list(parent_link['cluster_idx'] | link['cluster_idx'])
+                        for j in range(1, len(poses_parent)):
+                            end = start_step + a + j * interval
+                            if not cm.support[[end-interval, end]][:, ids].all():
+                                continue
+                            prev = relative_transform(poses_parent[j-1], poses_child[j-1])
+                            curr = relative_transform(poses_parent[j], poses_child[j])
+                            delta = prev[:3, :3].T @ curr[:3, :3]
+                            if np.trace(delta) >= 1 + 2*np.cos(np.deg2rad(1)):
+                                continue
+                            axes, _, poses = calculate_joint_axis_relative(
+                                poses_parent[j-1:j+1], poses_child[j-1:j+1])
+                            all_axes.extend(axes)
+                            all_poses.extend(poses)
+                        all_poses_parent.extend(poses_parent)
+                        all_poses_child.extend(poses_child)
+                        continue
                     axes, angles, poses = calculate_joint_axis_relative(poses_parent, poses_child)
                     all_poses_parent.extend(poses_parent)
                     all_poses_child.extend(poses_child)
@@ -254,6 +272,8 @@ def estimate_joint_axes_from_tree(links, cm_list, start_step=0, num_steps=500, i
             
             print(f"Joint between parent link {parent_link['id']} and child link {link['id']}:")
             
+            if hasattr(cm, 'support') and len(all_axes) < 2:
+                raise ValueError("Need two supported rotational increments per joint")
             local_axis, global_axes, global_pos, local_pose = optimize_joint_axis(all_poses_parent, all_poses_child, all_axes, all_poses)
             
             joint_data.append({

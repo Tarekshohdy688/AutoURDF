@@ -336,6 +336,9 @@ class CoordMap:
         Minimum Spanning Tree
         """
         sum_coord = np.sum(self.coords[:, :, :3], axis=0) # xyz
+        if hasattr(self, "support"):
+            # Use the fully observed initialization for spatial adjacency.
+            sum_coord = self.coords[0, :, :3]
         dist_xyz_0 = distance_matrix(sum_coord, sum_coord) # (time_step, time_step)
 
         mst = nx.minimum_spanning_tree(nx.Graph(dist_xyz_0))
@@ -386,13 +389,20 @@ class CoordMap:
             print("The graph is connected and Acyclic")
         else:
             print("The graph is not connected or Acyclic")
-            # return
+            if hasattr(self, "support"):
+                raise ValueError("Unsupported link topology")
 
         # find the root link, the min xyz movement
         for link in links:
             centers = np.mean(self.coords[:, list(link['cluster_idx']), :], axis=1) # (time_step, 6)
             centers_diff = np.diff(centers, axis=0) # (time_step-1, 6)
             link['movement'] = np.sum(np.linalg.norm(centers_diff, axis=1))
+            if hasattr(self, "support"):
+                valid = self.support[:, list(link['cluster_idx'])].all(axis=1)
+                pairs = valid[1:] & valid[:-1]
+                if not pairs.any():
+                    raise ValueError("No supported movement for root selection")
+                link['movement'] = np.linalg.norm(centers_diff[pairs], axis=1).mean()
 
         links = sorted(links, key=lambda x: x['movement'])
         for link in links:
@@ -654,7 +664,14 @@ def main(vis_params):
     for i, path in enumerate(sub_part_path):
 
         cm = CoordMap(path, sub_raw_path[i], start_steps=START_STEPS, end_steps=END_STEPS)
-        if LEGACY:
+        if args.support_aware:
+            from visibility import masked_profiles
+            with np.load(os.path.join(path, "support.npz")) as log:
+                if not log['held'].item():
+                    raise ValueError("Run registration with --visibility --hold_hidden")
+                cm.support = log['fractions'][:END_STEPS] >= log['threshold']
+            sum_map = masked_profiles(cm.matrices, cm.support, cm.bounding_box)
+        elif LEGACY:
             _, sum_map = cm.coord_dist_map_legacy(diff=False)
         else:
             if DIFF:
@@ -665,6 +682,8 @@ def main(vis_params):
         sum_map_list.append(sum_map)
 
     sum_map = np.mean(sum_map_list, axis=0)
+    if not np.isfinite(sum_map).all() or np.ptp(sum_map) <= 0:
+        raise ValueError("Need non-degenerate motion evidence")
     #print("max:"    , max(sum_map.flatten()))
 
     # normalize the sum_map
@@ -750,7 +769,10 @@ if __name__ == "__main__":
     parser.add_argument('--step_size', type=int, default=4) # motor step size
     parser.add_argument('--diff', action='store_true')
     parser.add_argument('--legacy', action='store_true')
+    parser.add_argument('--support_aware', action='store_true')
     args = parser.parse_args()
+    if args.support_aware and (args.diff or args.legacy or args.start_steps or args.end_video != 1):
+        parser.error("Support-aware mode requires default pose profiles, one sequence from frame zero")
     # get json parameters by robot name
     with open('parameters.json') as f:
         params = json.load(f)

@@ -1,6 +1,6 @@
 # Proposed contribution: reconstruct a moving arm from one fixed RGB-D camera
 
-**Status: research proposal.** The acquisition and estimation changes below are planned experiments. The current implementation is documented in [the original pipeline](pipeline.md). No performance gains or claims of priority have been established.
+**Status: experimental prototype.** See the [run instructions](../README.md) and [literature comparison](literature_comparison.md). Capture, preprocessing, visibility filtering, support-aware motion inference and axis scoring have prototype implementations. The complete experiment, supported-only surface fusion and confidence report remain open. No accuracy gain or priority is claimed.
 
 **Research question.** Can one stationary RGB-D camera recover a robot arm's link structure and joint axes during continuous motion, despite self-occlusion, without using a reference URDF or encoder readings for reconstruction?
 
@@ -115,11 +115,11 @@ Start with $\lambda=1$. If all predictions are visible, this reduces to the base
 | [link.py](../PointCloud/link.py) | Fuse supported geometry and flag missing coverage | STL meshes and coverage summary |
 | `evaluation/compare_models.py` | Compare predicted and reference models after reconstruction | Per-run metrics and failure records |
 
-The new paths in this table are proposed files. On Ubuntu 24.04, keep ROS Jazzy capture in its Python 3.12 environment and run the existing registration code in the Python 3.9 Conda environment. Use recorded files as the boundary. This avoids mixing incompatible Python packages.
+This table describes the target interfaces. The current evaluator accepts manually aligned axes and reports missing and extra joints. On Ubuntu 24.04, keep ROS Jazzy capture in its Python 3.12 environment and run the existing registration code in the Python 3.9 Conda environment. Use recorded files as the boundary. This avoids mixing incompatible Python packages.
 
 ### First runnable baseline
 
-Follow [the recorded-cloud instructions](new_robot.md) to add the key `fixed_cam_arm` to [parameters.json](../parameters.json). Use the same initial cluster count for every comparison. For unknown DoF, keep the required dof field as a placeholder and pass `--unknown_dof`. Supply ten accepted frames numbered 0000 through 0009 under V0000:
+Follow [the recorded-cloud instructions](new_robot.md) for the included key `fixed_cam_arm` in [parameters.json](../parameters.json). Use the same initial cluster count for every comparison. For unknown DoF, keep the required dof field as a placeholder and pass `--unknown_dof`. Supply ten accepted frames numbered 0000 through 0009 under V0000:
 
 ```text
 data/raw/fixed_cam_arm/4_deg_20_cams/V0000/0000/robot.ply
@@ -139,7 +139,7 @@ python PointCloud/mlp_reg.py --robot fixed_cam_arm --num_video 1
 python PointCloud/coord_map.py --robot fixed_cam_arm --end_video 1 --end_steps 10 --unknown_dof
 ```
 
-Use a separate robot key or isolated checkout for every condition to prevent cached clusters or overwritten outputs from contaminating comparisons. These commands do not activate the proposed loss. The exporter still assigns placeholder inertial properties and limits.
+Use a separate robot key or isolated checkout for every condition to prevent cached clusters or overwritten outputs from contaminating comparisons. These commands run condition A or B. Add `--visibility` to registration for C or D. For the additional support experiment, add `--visibility --hold_hidden` to registration and `--support_aware` to reconstruction. The exporter still assigns placeholder inertial properties and limits.
 
 ## 6. How to test the contribution
 
@@ -187,4 +187,4 @@ The primary hypothesis is that visibility-aware registration reduces paired join
 - [ ] Validate one fixed simulated viewpoint and measure the baseline failure modes.
 - [ ] Record one physical sequence and run the unmodified estimator on ten prepared frames.
 - [ ] Implement selection and visibility filtering independently, including missing-data handling.
-- [ ] Run the four matched conditions and publish results, failure examples and reproducibility instructions.
+- [ ] Run the four matched conditions and the additional support experiment and publish results, failure examples and reproducibility instructions.

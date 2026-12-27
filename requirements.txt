@@ -11,7 +11,7 @@ scikit-learn==1.5.2
 tqdm==4.66.5
 pyvista==0.44.1
 pymeshfix==0.17.0
-mcubes==0.1.6
+PyMCubes==0.1.6
 transforms3d==0.4.2
 seaborn==0.13.2
 pandas==2.2.3
